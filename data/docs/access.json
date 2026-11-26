@@ -1,0 +1,8 @@
+{
+  "documents": {
+    "*": {
+      "roles": ["all"],
+      "tags": ["public-internal"]
+    }
+  }
+}

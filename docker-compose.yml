@@ -1,0 +1,40 @@
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.13.3
+    restart: unless-stopped
+    volumes:
+      - qdrant_storage:/qdrant/storage
+    ports:
+      - "6333:6333"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/localhost/6333"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      qdrant:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      QDRANT_URL: http://qdrant:6333
+      SQLITE_PATH: /workspace/data/rag.db
+      DOCS_DIR: /workspace/data/docs
+      PROJECT_ROOT: /workspace
+      AUTO_INGEST: "true"
+    ports:
+      - "8000:8000"
+    volumes:
+      - app_data:/workspace/data
+      - model_cache:/models/huggingface
+      - ./data/docs:/workspace/data/docs:ro
+
+volumes:
+  qdrant_storage:
+  app_data:
+  model_cache:

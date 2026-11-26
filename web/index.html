@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Консультант по базе знаний</title>
+  <style>
+    :root { font-family: Inter, system-ui, sans-serif; color: #172033; background: #f4f6fa; }
+    body { max-width: 860px; margin: 0 auto; padding: 20px; }
+    h1 { font-size: 24px; }
+    #chat { height: 62vh; min-height: 350px; overflow-y: auto; background: white; border: 1px solid #dce1eb; border-radius: 14px; padding: 18px; }
+    .message { white-space: pre-wrap; margin: 10px 0; padding: 12px 15px; border-radius: 12px; line-height: 1.45; }
+    .user { background: #e4edff; margin-left: 15%; }
+    .assistant { background: #f4f5f8; margin-right: 8%; }
+    form { display: flex; gap: 10px; margin-top: 14px; }
+    textarea { flex: 1; resize: none; height: 60px; padding: 12px; border: 1px solid #b9c3d6; border-radius: 10px; font: inherit; }
+    button { border: 0; border-radius: 8px; background: #315fe9; color: white; padding: 9px 18px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: wait; }
+    .feedback button { background: #e7eaf1; color: #25314b; margin: 8px 5px 0 0; padding: 5px 12px; }
+    .error { color: #a22121; }
+    small { color: #66728a; }
+  </style>
+</head>
+<body>
+  <h1>AI-консультант по базе знаний</h1>
+  <p><small>Ответы строятся только по внутренним документам. Демо-роль: employee.</small></p>
+  <div id="chat" aria-live="polite"></div>
+  <form id="form">
+    <textarea id="question" required maxlength="4000" placeholder="Например: как оформить отпуск?"></textarea>
+    <button id="send" type="submit">Отправить</button>
+  </form>
+<script>
+const chat = document.getElementById('chat');
+const form = document.getElementById('form');
+const input = document.getElementById('question');
+const send = document.getElementById('send');
+const sessionId = sessionStorage.getItem('ragSession') || crypto.randomUUID();
+sessionStorage.setItem('ragSession', sessionId);
+let busy = false;
+
+function addMessage(role, text = '') {
+  const node = document.createElement('div');
+  node.className = `message ${role}`;
+  node.textContent = text;
+  const content = document.createElement('span');
+  content.className = 'content';
+  node.appendChild(content);
+  chat.appendChild(node);
+  chat.scrollTop = chat.scrollHeight;
+  return node;
+}
+
+function addFeedback(node, queryId) {
+  const box = document.createElement('div');
+  box.className = 'feedback';
+  for (const [label, value] of [['👍', 1], ['👎', -1]]) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = async () => {
+      const response = await fetch(`/feedback?query_id=${encodeURIComponent(queryId)}`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({user_id: 'web-demo', value})
+      });
+      if (response.ok) { box.textContent = 'Спасибо за оценку'; }
+    };
+    box.appendChild(button);
+  }
+  node.appendChild(box);
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy || !input.value.trim()) return;
+  busy = true; send.disabled = true;
+  const question = input.value.trim();
+  addMessage('user', question); input.value = '';
+  const answer = addMessage('assistant', 'Ищу ответ…');
+  let queryId = null;
+  try {
+    const response = await fetch('/ask/stream', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({question, session_id: sessionId, user_id: 'web-demo', roles: ['employee']})
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    answer.textContent = '';
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      const events = buffer.split('\n\n'); buffer = events.pop();
+      for (const raw of events) {
+        const eventName = (raw.match(/^event: (.+)$/m) || [])[1];
+        const dataLine = (raw.match(/^data: (.+)$/m) || [])[1];
+        if (!dataLine) continue;
+        const data = JSON.parse(dataLine);
+        if (eventName === 'meta') queryId = data.query_id;
+        if (eventName === 'token') answer.querySelector('.content').textContent += data.text;
+        if (eventName === 'replace') answer.querySelector('.content').textContent = data.text;
+        if (eventName === 'done' && queryId) addFeedback(answer, queryId);
+        chat.scrollTop = chat.scrollHeight;
+      }
+    }
+  } catch (error) {
+    answer.textContent = 'Не удалось получить ответ. Проверьте соединение и попробуйте позже.';
+    answer.classList.add('error');
+  } finally {
+    busy = false; send.disabled = false; input.focus();
+  }
+});
+</script>
+</body>
+</html>
